@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyMiniPaint — recipes</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>MyMiniPaint</h1>
+  <span class="tagline">save painting recipes with photo, description, and step list</span>
+  <nav class="nav" id="siteNav"></nav>
+</header>
+
+<main>
+
+  <!-- Library list -->
+  <div class="panel">
+    <h2>Recipe library</h2>
+    <div class="row" style="margin-bottom:6px">
+      <button id="newRecipeBtn" class="primary">+ new recipe</button>
+      <span class="paint-meta">saved locally in your browser — no upload, no tracking</span>
+    </div>
+    <div class="row" id="starterRow" style="margin-bottom:14px"></div>
+    <div id="recipeGrid" class="recipe-grid"></div>
+  </div>
+
+  <!-- Detail / form container -->
+  <div id="detailContainer"></div>
+
+</main>
+
+<footer>
+  Paint data from
+  <a href="https://github.com/Arcturus5404/miniature-paints" target="_blank">Arcturus5404/miniature-paints</a>
+  (MIT, © Rick Fleuren / Miniature Painter Pro).
+  ΔE-2000 color science · no tracking · works offline.
+</footer>
+
+<script src="data/paints.js"></script>
+<script src="app.js"></script>
+<script>
+"use strict";
+
+// ============================================================
+// Recipe state (separate from the main app state, lives in its own
+// localStorage key because images blow up the payload).
+// ============================================================
+let recipes = loadRecipes();
+let editingId = null;   // id of recipe being edited, or "new", or null
+
+// Curated starter recipes the user can import with one click. Each is a
+// template (no image) — the user pastes their own reference photo when they
+// open the recipe. seedIfEmpty drops all starters into a fresh library;
+// the +starter buttons let the user add a specific one to an existing library.
+const STARTER_RECIPES = [
+  {
+    title: "Rough Steel",
+    subject: "metal",
+    image: "data/recipe_images/rough_steel.jpg",
+    description: "Relaxed NMM-style steel for rough, textured surfaces. " +
+      "You don't need to worry about perfect blends — broken brushwork sells the metal. " +
+      "Green is used here for secondary reflections; swap it for whatever fits the model's environment.",
+    steps: [
+      "Base: Rubber Black",
+      "Mix 1:1 Rubber Black + Anthracite Grey",
+      "Layer: Anthracite Grey",
+      "Mix 1:1 Anthracite Grey + Graphite",
+      "Mix 1:1 Warm Grey + Ice Yellow (edges)",
+      "Final edge highlights: Orange",
+      "Glaze: Dark Green (secondary reflections)",
+    ],
+  },
+  {
+    title: "Skulls (or anything bone)",
+    subject: "bone",
+    image: "data/recipe_images/skulls.jpg",
+    description: "Pro Acryl bone-and-skull methodology from Monument Hobbies. " +
+      "Builds value from a warm dark base up to a near-ivory edge highlight, " +
+      "then sinks dirt into the recesses with a glaze of green-tinted brown.",
+    steps: [
+      "Base: solid coat of Dark Golden Brown over the entire area.",
+      "Mix 2:1 Light Umber + Khaki, apply over the majority of the skull.",
+      "Use Matt Cexwish Bone to brighten highlight areas, adding texture and shape.",
+      "Final highlights: mix 1:1 Ivory + Matt Cexwish Bone, apply to raised areas.",
+      "Recess wash: mix 1:1:3 Dark Golden Brown + Dark Camo Green + Glaze & Wash Medium, " +
+        "apply to recesses where dirt and mud would gather.",
+    ],
+  },
+  {
+    title: "Rusted Iron (Wargame Spirit)",
+    subject: "rust",
+    image: "data/recipe_images/rusted_iron.jpg",
+    description: "Wargame Spirit's quick rusted-iron recipe — works for blades, spikes, " +
+      "barrels, anything corroded. The stippling step with a damaged/old brush is what " +
+      "sells the texture; clean brushes will look too smooth.",
+    steps: [
+      "Base: Mournfang Brown over the entire metal surface.",
+      "Stipple Troll Slayer Orange on with a damaged or stiff brush — uneven coverage is the point.",
+      "Drybrush Iron Warriors lightly over the raised areas.",
+      "Drybrush Stormhost Silver on the highest edges and points.",
+      "Shade Agrax Earthshade — only in the recesses (juste dans les creux), not over the whole surface.",
+    ],
+  },
+  {
+    title: "Flesh — Green Base (Pro Acryl)",
+    subject: "skin",
+    image: "data/recipe_images/flesh_green_base.jpg",
+    description: "Monument Hobbies Pro Acryl recipe for sickly/undead/monstrous skin. " +
+      "The green base lets shadows recede with a pallid cast — great for ghouls, zombies, " +
+      "infected flesh. Build value with thin layers so the green bleeds through the midtones.",
+    steps: [
+      "Basecoat all skin areas with Dark Camo Green.",
+      "First layer: Shadow Flesh over the base in thin coats — let the green show through slightly.",
+      "Second layer: start adding Tan Flesh into Shadow Flesh, working toward highlights and gaining opacity away from shadows.",
+      "First highlight: Olive Flesh on the brightest planes.",
+      "Final highlights: Bright Ivory — use sparingly, just a touch on the very highest points.",
+    ],
+  },
+  {
+    title: "Imperial Fist Yellow Armour",
+    subject: "armour",
+    image: "data/recipe_images/imperial_fist.jpg",
+    description: "Classic Imperial Fists power armour by @pixel_maskQRay. " +
+      "A warm yellow built over a brown-tinted base so the shadows stay rich " +
+      "rather than going grey, with edge chipping for a battle-worn finish.",
+    steps: [
+      "Primer: Wraithbone or White.",
+      "Base: mix 1:4 Skrag Brown + Yirel Yellow over the whole armour.",
+      "Shade: mix 1:1 Rhinox Hide + Contrast Medium into the recesses.",
+      "First highlight: Yirel Yellow on the raised plates and panels.",
+      "Second highlight: Ice Yellow on the sharpest edges and brightest points.",
+      "Soft shade glazing: glaze 1:1 Skrag Brown + Yirel Yellow to smooth transitions and re-warm the shadows.",
+      "Chipping: stipple/dot Rhinox Hide on edges and high-wear areas for battle damage.",
+    ],
+  },
+  {
+    title: "Yellow Cloth (Pro Acryl)",
+    subject: "cloth",
+    image: "data/recipe_images/yellow_cloth.jpg",
+    description: "Monument Hobbies Pro Acryl methodology for yellow cloth. " +
+      "Yellow is a low-opacity pigment, so the white undercoat and thin layered " +
+      "build are what give it punch. Shadows lean into orange and brown rather than " +
+      "grey/black — a desaturated yellow reads as dirty, a warm one reads as rich.",
+    steps: [
+      "Undercoat white, then build up the colour with thin layers of Warm Yellow until the white is fully covered.",
+      "Mix 50/50 Warm Yellow + Burnt Orange and apply to the shadow areas — this should cover roughly half of the Warm Yellow.",
+      "Paint Burnt Orange into the darkest areas of shadow on the cloth.",
+      "Deepest shading: mix 50/50 Burnt Orange + Dark Flesh and paint the deepest folds and seams.",
+      "First highlights: Golden Yellow on the upper 25% of the cloth.",
+      "Final highlights: mix Golden Yellow + Pale Yellow and apply to the highest points only.",
+    ],
+  },
+  {
+    title: "NMM Steel — Blue (Pro Acryl)",
+    subject: "metal",
+    image: "data/recipe_images/nmm_steel_blue.jpg",
+    description: "Pro Acryl non-metallic-metal steel with a cool blue cast. Trick is keeping " +
+      "bright and dark reflections close together — the smaller the distance, the shinier the metal. " +
+      "Bright Neutral Grey carries the main highlight; Bold Titanium White is a tiny pop on the brightest edges only.",
+    steps: [
+      "Base coat: Coal Black, mixing in some Dark Neutral Grey in all but the darkest areas. Leave true black for the deepest reflections and standard shadow placement.",
+      "First layer: Blue Black, building toward the highlights.",
+      "Second layer: Grey Blue, placing bright reflections close to dark reflections — closer = shinier.",
+      "First highlight: Bright Neutral Grey, blending out from the brightest spots along edges.",
+      "Final highlight: a tiny touch of Bold Titanium White on the very brightest points only — overuse will overpower the rest.",
+    ],
+  },
+];
+
+function makeRecipeFromTemplate(t) {
+  return {
+    id: newRecipeId(),
+    title: t.title,
+    subject: t.subject || "",
+    description: t.description || "",
+    image: t.image || null,
+    steps: [...t.steps],
+    createdAt: Date.now(),
+  };
+}
+
+// One-time migration: if the user previously seeded a starter recipe without
+// an image (older versions of this page didn't bundle the photos), upgrade
+// their existing recipe to point at the bundled image.
+function migrateStarterImages() {
+  let touched = false;
+  for (const t of STARTER_RECIPES) {
+    if (!t.image) continue;
+    const existing = recipes.find(r => r.title === t.title && !r.image);
+    if (existing) { existing.image = t.image; touched = true; }
+  }
+  if (touched) saveRecipes(recipes);
+}
+
+function seedIfEmpty() {
+  if (recipes.length) return;
+  recipes = STARTER_RECIPES.map(makeRecipeFromTemplate);
+  saveRecipes(recipes);
+}
+
+// ============================================================
+// Rendering
+// ============================================================
+function renderGrid() {
+  renderStarterRow();
+  const grid = document.getElementById("recipeGrid");
+  grid.innerHTML = "";
+  if (!recipes.length) {
+    grid.append(el("div", { class: "empty" }, "No saved recipes yet. Click + new recipe to create one."));
+    return;
+  }
+  for (const r of recipes) {
+    const card = el("div", { class: "recipe-card" });
+    if (r.image) {
+      card.append(el("img", { class: "recipe-card-img", src: r.image, alt: r.title }));
+    } else {
+      card.append(el("div", { class: "recipe-card-img", style: "display:flex;align-items:center;justify-content:center;color:#6b7280;font-size:12px" }, "no image"));
+    }
+    const body = el("div", { class: "recipe-card-body" });
+    body.append(el("div", { class: "recipe-card-title" }, r.title || "(untitled)"));
+    if (r.description) body.append(el("div", { class: "recipe-card-desc" }, r.description));
+    body.append(el("div", { class: "recipe-card-meta" },
+      `${r.steps.length} step${r.steps.length === 1 ? "" : "s"}${r.subject ? " · " + r.subject : ""}`));
+    card.append(body);
+    const actions = el("div", { class: "recipe-card-actions" });
+    const view = el("button", {}, "view");
+    view.addEventListener("click", () => { editingId = null; renderDetail(r.id); });
+    actions.append(view);
+    const edit = el("button", {}, "edit");
+    edit.addEventListener("click", () => { editingId = r.id; renderForm(r); });
+    actions.append(edit);
+    const del = el("button", {}, "delete");
+    del.addEventListener("click", () => {
+      if (!confirm(`Delete recipe "${r.title}"? This can't be undone.`)) return;
+      recipes = recipes.filter(x => x.id !== r.id);
+      saveRecipes(recipes);
+      document.getElementById("detailContainer").innerHTML = "";
+      renderGrid();
+    });
+    actions.append(del);
+    card.append(actions);
+    grid.append(card);
+  }
+}
+
+// Per-detail-view state for the "Convert to range" selector.
+let conversionRange = null;
+
+// Build a "paint block" — one matched paint + (when converting) its converted
+// equivalent and optional mix-recipe fallback within the target range.
+//
+// Decision tree for the mix recipe:
+//   - if no single paint in target range:     try a 2-paint mix (ΔE ≤ 8)
+//   - if single paint is loose/far (ΔE ≥ 5):  offer a mix only if it's a
+//                                              meaningfully better match
+//                                              (at least 1.5 ΔE closer)
+//   - otherwise: skip the mix (single match is good enough)
+function buildPaintBlock(originalPaint) {
+  const shouldConvert = conversionRange && originalPaint.range !== conversionRange;
+  // Simple mode: no conversion → just the pill.
+  if (!shouldConvert) {
+    const wrap = el("div", { class: "recipe-paint-block" });
+    wrap.append(makeStepPaintPill(originalPaint));
+    return wrap;
+  }
+  // Conversion mode: full from→to card with optional mix row below.
+  return buildConversionCard(originalPaint);
+}
+
+function buildConversionCard(originalPaint) {
+  const card = el("div", { class: "conv-card" });
+  const converted = nearestForLab(originalPaint.lab, {
+    restrictRange: conversionRange,
+    restrictToActiveBrands: false,
+  });
+
+  // FROM side
+  card.append(paintSide(originalPaint, "from"));
+
+  // ARROW + ΔE
+  const arrow = el("div", { class: "conv-arrow" });
+  arrow.append(el("span", { class: "conv-arrow-icon" }, "→"));
+  if (converted) {
+    arrow.append(el("span", { class: "delta " + deltaETier(converted.de) },
+      "ΔE " + converted.de.toFixed(1)));
+  }
+  card.append(arrow);
+
+  // TO side
+  if (converted) {
+    card.append(paintSide(converted.paint, "to"));
+  } else {
+    card.append(el("div", { class: "conv-no-match" }, "no single paint in this range"));
+  }
+
+  // Mix recipe — kicks in for loose/far conversions or when there's no single hit.
+  // Restricted to the same paint type as the source — never mix metallic/ink/base.
+  let mix = null;
+  const mixOpts = { baseType: originalPaint.type };
+  if (!converted) {
+    const m = findMixRecipe(originalPaint.lab, conversionRange, mixOpts)[0];
+    if (m && m.deltaE < 8) mix = m;
+  } else if (converted.de >= 5) {
+    const m = findMixRecipe(originalPaint.lab, conversionRange, mixOpts)[0];
+    if (m && m.deltaE < converted.de - 1.5) mix = m;
+  }
+  if (mix) card.append(buildMixRow(originalPaint, mix));
+  return card;
+}
+
+function paintSide(paint, role) {
+  const side = el("div", { class: "conv-side conv-side-" + role,
+    title: "click to open this paint in the studio" });
+  side.append(el("span", { class: "swatch", style: `background:${paint.rgb}` }));
+  const info = el("div", { class: "conv-info" });
+  info.append(el("div", { class: "conv-name" }, paint.name));
+  info.append(el("div", { class: "conv-meta" },
+    paint.range + (paint.code ? " · " + paint.code : "")));
+  side.append(info);
+  side.addEventListener("click", () => {
+    setSelected(paint);
+    window.location.href = "index.html";
+  });
+  return side;
+}
+
+function buildMixRow(originalPaint, mix) {
+  const row = el("div", { class: "conv-mix" });
+  row.append(el("span", { class: "conv-mix-label" }, "OR MIX"));
+  // Side-by-side target vs preview, small.
+  row.append(el("span", { class: "swatch swatch-xs", style: `background:${originalPaint.rgb}`, title: "target color" }));
+  row.append(el("span", { class: "conv-mix-approx" }, "≈"));
+  row.append(el("span", { class: "swatch swatch-xs", style: `background:${mix.mixHex}`, title: "mix preview" }));
+  // Recipe
+  const pctA = Math.round(mix.ratioA * 100);
+  const pctB = 100 - pctA;
+  const recipe = el("span", { class: "conv-mix-recipe" });
+  recipe.append(buildMixPaintLink(mix.A, pctA + "% " + mix.A.name + (mix.A.code ? " (" + mix.A.code + ")" : "")));
+  recipe.append(document.createTextNode(" + "));
+  recipe.append(buildMixPaintLink(mix.B, pctB + "% " + mix.B.name + (mix.B.code ? " (" + mix.B.code + ")" : "")));
+  row.append(recipe);
+  row.append(el("span", { class: "delta " + deltaETier(mix.deltaE),
+    style: "margin-left:auto" },
+    "≈ ΔE " + mix.deltaE.toFixed(1)));
+  return row;
+}
+
+function buildMixPaintLink(paint, text) {
+  const a = el("a", { class: "conv-mix-paint" }, text);
+  a.addEventListener("click", e => {
+    e.preventDefault();
+    setSelected(paint);
+    window.location.href = "index.html";
+  });
+  return a;
+}
+
+function makeStepPaintPill(paint, opts = {}) {
+  const pill = el("span", { class: "recipe-step-paint" + (opts.isConverted ? " converted" : ""),
+    title: `${paint.range} · ${paint.rgb}${opts.de != null ? ` · ΔE ${opts.de.toFixed(1)}` : ""}\nclick to open this paint in the studio` });
+  pill.append(el("span", { class: "swatch", style: `background:${paint.rgb}` }));
+  const codeStr = paint.code ? ` (${paint.code})` : "";
+  pill.append(document.createTextNode(paint.name + codeStr));
+  if (opts.de != null) {
+    pill.append(el("span", {
+      class: "delta " + deltaETier(opts.de),
+      style: "margin-left:6px;padding:1px 6px;font-size:9px",
+    }, "ΔE " + opts.de.toFixed(1)));
+  }
+  pill.addEventListener("click", () => {
+    setSelected(paint);
+    window.location.href = "index.html";
+  });
+  return pill;
+}
+
+function renderDetail(id) {
+  const r = recipes.find(x => x.id === id);
+  const box = document.getElementById("detailContainer");
+  box.innerHTML = "";
+  if (!r) return;
+  const panel = el("div", { class: "panel" });
+  const detail = el("div", { class: "recipe-detail" });
+  if (r.image) detail.append(el("img", { class: "recipe-detail-img", src: r.image, alt: r.title }));
+  const body = el("div", { class: "recipe-detail-body" });
+  body.append(el("h2", { class: "recipe-detail-title" }, r.title || "(untitled)"));
+  if (r.description) body.append(el("p", { class: "recipe-detail-desc" }, r.description));
+
+  // --- "Convert to range" selector ------------------------------------
+  const convertRow = el("div", { class: "row", style: "margin: 12px 0 18px; gap: 10px;" });
+  convertRow.append(el("label", { class: "label", style: "padding-top: 8px" }, "convert paints to range:"));
+  const select = el("select", { id: "convertSelect" });
+  select.append(el("option", { value: "" }, "— original (as written) —"));
+  // Group ranges by brand for readability.
+  const rangesByBrand = new Map();
+  for (const range of window.PAINTS_DATA.ranges) {
+    const sample = ALL_PAINTS.find(p => p.range === range);
+    if (!sample) continue;
+    if (!rangesByBrand.has(sample.brand)) rangesByBrand.set(sample.brand, []);
+    rangesByBrand.get(sample.brand).push(range);
+  }
+  const sortedBrands = [...rangesByBrand.keys()].sort();
+  for (const brand of sortedBrands) {
+    const group = el("optgroup", { label: brand });
+    for (const range of rangesByBrand.get(brand).sort()) {
+      const opt = el("option", { value: range }, range);
+      if (range === conversionRange) opt.selected = true;
+      group.append(opt);
+    }
+    select.append(group);
+  }
+  select.addEventListener("change", e => {
+    conversionRange = e.target.value || null;
+    renderDetail(id);
+  });
+  convertRow.append(select);
+  if (conversionRange) {
+    const clearBtn = el("button", {}, "reset");
+    clearBtn.addEventListener("click", () => { conversionRange = null; renderDetail(id); });
+    convertRow.append(clearBtn);
+  }
+  body.append(convertRow);
+
+  r.steps.forEach((stepText, idx) => {
+    const step = el("div", { class: "recipe-step" });
+    step.append(el("div", { class: "recipe-step-num" }, String(idx + 1)));
+    const right = el("div", { style: "flex:1" });
+    right.append(el("div", { class: "recipe-step-text" }, stepText));
+    const matches = findPaintsInStepText(stepText);
+    if (matches.length) {
+      const row = el("div", { class: "recipe-step-paints" });
+      for (const { paint } of matches) {
+        row.append(buildPaintBlock(paint));
+      }
+      right.append(row);
+    }
+    step.append(right);
+    body.append(step);
+  });
+
+  const actions = el("div", { class: "row", style: "margin-top:18px" });
+  const editBtn = el("button", {}, "edit");
+  editBtn.addEventListener("click", () => { editingId = r.id; renderForm(r); });
+  actions.append(editBtn);
+  const closeBtn = el("button", {}, "close");
+  closeBtn.addEventListener("click", () => { box.innerHTML = ""; });
+  actions.append(closeBtn);
+  body.append(actions);
+
+  detail.append(body);
+  panel.append(detail);
+  box.append(panel);
+  box.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderForm(existing) {
+  const r = existing || {
+    id: newRecipeId(), title: "", subject: "", description: "", image: null, steps: [],
+  };
+  const box = document.getElementById("detailContainer");
+  box.innerHTML = "";
+
+  const panel = el("div", { class: "panel" });
+  panel.append(el("h2", {}, existing ? `Edit "${r.title}"` : "New recipe"));
+
+  const form = el("div", { class: "recipe-form" });
+
+  // Title
+  form.append(el("label", {}, "title"));
+  const titleInput = el("input", { type: "text", placeholder: "e.g. Rough Steel" });
+  titleInput.value = r.title || "";
+  form.append(titleInput);
+
+  // Subject (free-text tag like "metal", "skin", "leather")
+  form.append(el("label", {}, "subject (optional, e.g. metal / skin / leather)"));
+  const subjectInput = el("input", { type: "text", placeholder: "metal" });
+  subjectInput.value = r.subject || "";
+  form.append(subjectInput);
+
+  // Description
+  form.append(el("label", {}, "description"));
+  const descInput = el("textarea", { rows: "3", placeholder: "What this scheme is for, where you'd use it, tips…" });
+  descInput.value = r.description || "";
+  form.append(descInput);
+
+  // Image drop zone
+  form.append(el("label", {}, "image (drop file, click to pick, or paste from clipboard while focused here)"));
+  const drop = el("div", { class: "image-drop", tabindex: "0" });
+  let imageData = r.image || null;
+  function paintImage() {
+    drop.innerHTML = "";
+    if (imageData) {
+      drop.append(el("img", { src: imageData, alt: "" }));
+      const remove = el("button", { style: "margin-top:8px" }, "remove image");
+      remove.addEventListener("click", e => { e.stopPropagation(); imageData = null; paintImage(); });
+      drop.append(remove);
+    } else {
+      drop.append(el("div", {}, "drop an image here, click to choose a file, or paste a screenshot"));
+    }
+  }
+  paintImage();
+  const fileInput = el("input", { type: "file", accept: "image/*", style: "display:none" });
+  fileInput.addEventListener("change", async () => {
+    if (fileInput.files[0]) {
+      imageData = await downscaleImageToDataURL(fileInput.files[0]);
+      paintImage();
+    }
+  });
+  drop.append(fileInput);
+  drop.addEventListener("click", () => fileInput.click());
+  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("hover"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("hover"));
+  drop.addEventListener("drop", async e => {
+    e.preventDefault();
+    drop.classList.remove("hover");
+    const f = e.dataTransfer.files[0];
+    if (f) { imageData = await downscaleImageToDataURL(f); paintImage(); }
+  });
+  drop.addEventListener("paste", async e => {
+    for (const item of e.clipboardData.items) {
+      if (item.type.startsWith("image/")) {
+        imageData = await downscaleImageToDataURL(item.getAsFile());
+        paintImage();
+        return;
+      }
+    }
+  });
+  form.append(drop);
+
+  // Steps
+  form.append(el("label", {}, "steps — one per line. Paint names are auto-linked where possible."));
+  const stepsInput = el("textarea", { rows: "8",
+    placeholder: "Base: Rubber Black\nMix 1:1 Rubber Black + Anthracite Grey\nLayer: Anthracite Grey\n…" });
+  stepsInput.value = (r.steps || []).join("\n");
+  form.append(stepsInput);
+
+  // Actions
+  const actions = el("div", { class: "row", style: "margin-top:6px" });
+  const saveBtn = el("button", { class: "primary" }, existing ? "save changes" : "save recipe");
+  saveBtn.addEventListener("click", () => {
+    const next = {
+      id: r.id,
+      title: titleInput.value.trim() || "(untitled)",
+      subject: subjectInput.value.trim(),
+      description: descInput.value.trim(),
+      image: imageData,
+      steps: stepsInput.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+      createdAt: r.createdAt || Date.now(),
+      updatedAt: Date.now(),
+    };
+    const idx = recipes.findIndex(x => x.id === r.id);
+    if (idx >= 0) recipes[idx] = next; else recipes.unshift(next);
+    try {
+      saveRecipes(recipes);
+    } catch (err) {
+      alert("Could not save — your browser's localStorage may be full. Try removing the image or deleting old recipes.\n\n" + err.message);
+      return;
+    }
+    editingId = null;
+    renderGrid();
+    renderDetail(next.id);
+  });
+  actions.append(saveBtn);
+  const cancelBtn = el("button", {}, "cancel");
+  cancelBtn.addEventListener("click", () => {
+    editingId = null;
+    box.innerHTML = "";
+    if (existing) renderDetail(existing.id);
+  });
+  actions.append(cancelBtn);
+  form.append(actions);
+
+  panel.append(form);
+  box.append(panel);
+  box.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ============================================================
+// Init
+// ============================================================
+renderNav("recipes");
+renderBrandFilter(); // not displayed, but keeps state hooks consistent
+seedIfEmpty();
+migrateStarterImages();
+renderGrid();
+
+document.getElementById("newRecipeBtn").addEventListener("click", () => {
+  editingId = "new";
+  renderForm(null);
+});
+
+function renderStarterRow() {
+  const row = document.getElementById("starterRow");
+  if (!row) return;
+  row.innerHTML = "";
+  if (!STARTER_RECIPES.length) return;
+  const label = el("span", { class: "label" }, "import starter:");
+  const buttons = [];
+  for (const t of STARTER_RECIPES) {
+    // Hide the button if a recipe with this exact title already exists.
+    if (recipes.some(r => r.title === t.title)) continue;
+    const btn = el("button", { title: t.description }, "+ " + t.title);
+    btn.addEventListener("click", () => {
+      const r = makeRecipeFromTemplate(t);
+      recipes.unshift(r);
+      try { saveRecipes(recipes); }
+      catch (err) { alert("Could not save: " + err.message); return; }
+      renderGrid();           // also re-renders the starter row internally
+      renderDetail(r.id);
+    });
+    buttons.push(btn);
+  }
+  if (buttons.length) {
+    row.append(label);
+    for (const b of buttons) row.append(b);
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+scrape/source/
+scrape/cache/
+__pycache__/
+*.pyc
+.DS_Store

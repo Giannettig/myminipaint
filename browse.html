@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyMiniPaint — browse paint range</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>MyMiniPaint</h1>
+  <span class="tagline">browse a full paint range as colour tiles</span>
+  <nav class="nav" id="siteNav"></nav>
+</header>
+
+<main>
+
+  <!-- Brand filter (alternatives only) -->
+  <div class="panel">
+    <h2>Show alternatives from</h2>
+    <div class="filter-bar" id="brandFilter"></div>
+    <div class="threshold-bar" style="margin-top:10px">
+      <span class="label">equivalents threshold ΔE&lt;</span>
+      <input type="range" id="thresholdSlider" min="2" max="15" step="0.5" value="5">
+      <span id="thresholdValue">5.0</span>
+    </div>
+  </div>
+
+  <!-- Current pick summary -->
+  <div class="panel">
+    <h2>Your pick <a href="index.html" style="font-size:12px;font-weight:500;text-transform:none;letter-spacing:0;margin-left:8px">go to studio →</a></h2>
+    <div class="palette-summary" id="selectionSummary"></div>
+  </div>
+
+  <!-- Browse paint range -->
+  <div class="panel">
+    <h2>Browse paint range</h2>
+    <div class="row">
+      <select id="browseBrand"></select>
+      <select id="browseRange"></select>
+      <span class="label" id="browseCount"></span>
+    </div>
+    <div id="browseDetail" style="margin-top:14px"></div>
+    <div class="tile-grid" id="browseTiles" style="margin-top:14px"></div>
+  </div>
+
+</main>
+
+<footer>
+  Paint data from
+  <a href="https://github.com/Arcturus5404/miniature-paints" target="_blank">Arcturus5404/miniature-paints</a>
+  (MIT, © Rick Fleuren / Miniature Painter Pro).
+  ΔE-2000 color science · no tracking · works offline.
+</footer>
+
+<script src="data/paints.js"></script>
+<script src="app.js"></script>
+<script>
+"use strict";
+
+function populateBrowseSelects() {
+  const brandSel = document.getElementById("browseBrand");
+  brandSel.innerHTML = "";
+  for (const b of BRANDS) {
+    const opt = el("option", { value: b }, b);
+    if (b === state.browseBrand) opt.selected = true;
+    brandSel.append(opt);
+  }
+  const rangeSel = document.getElementById("browseRange");
+  rangeSel.innerHTML = "";
+  const ranges = RANGES_BY_BRAND.get(state.browseBrand) || [];
+  if (!ranges.includes(state.browseRange)) state.browseRange = ranges[0];
+  for (const r of ranges) {
+    const opt = el("option", { value: r }, r);
+    if (r === state.browseRange) opt.selected = true;
+    rangeSel.append(opt);
+  }
+}
+
+function renderBrowse() {
+  populateBrowseSelects();
+  const tiles = document.getElementById("browseTiles");
+  tiles.innerHTML = "";
+  const paints = ALL_PAINTS.filter(p => p.range === state.browseRange);
+  paints.sort((a, b) => {
+    if (a.code && b.code) return a.code.localeCompare(b.code, undefined, { numeric: true });
+    return a.name.localeCompare(b.name);
+  });
+  document.getElementById("browseCount").textContent = `${paints.length} paints`;
+  for (const p of paints) {
+    const tile = paintTile(p, {
+      onClick: paint => {
+        setSelected(paint);
+        document.getElementById("browseDetail").scrollIntoView({ behavior: "smooth", block: "center" });
+      },
+    });
+    if (p.id === state.selectedPaintId) tile.classList.add("selected");
+    tiles.append(tile);
+  }
+}
+
+function renderBrowseDetail() {
+  const box = document.getElementById("browseDetail");
+  box.innerHTML = "";
+  if (!state.selectedPaintId) return;
+  const p = byId.get(state.selectedPaintId);
+  if (!p) return;
+  const card = el("div", { class: "detail-card" });
+  const head = el("div", { class: "detail-head" });
+  head.append(el("span", { class: "swatch swatch-lg", style: `background:${p.rgb}` }));
+  const meta = el("div");
+  meta.append(el("div", { class: "paint-name", style: "font-size:16px" }, p.name));
+  const sub = p.code ? `${p.range} · ${p.code} · ${p.rgb}` : `${p.range} · ${p.rgb}`;
+  meta.append(el("div", { class: "paint-meta" }, sub));
+  head.append(meta);
+  const studioLink = el("a", { href: "index.html", class: "" }, "open in studio →");
+  studioLink.style.cssText = "margin-left:auto;text-decoration:none;background:var(--accent);color:#fff;border:1px solid var(--accent);border-radius:6px;padding:7px 12px;font-size:13px;font-weight:600";
+  head.append(studioLink);
+  const close = el("span", { class: "detail-close", title: "deselect" }, "×");
+  close.addEventListener("click", () => { clearSelected(); });
+  head.append(close);
+  card.append(head);
+
+  const eq = nearestEquivalents(p, { excludeRange: true, threshold: state.threshold, limit: 20, minResults: 8 });
+  if (eq.length) {
+    card.append(el("div", { class: "paint-meta", style: "margin-top:12px" },
+      "Closest alternatives in your active brands"));
+    const grid = el("div", { class: "detail-eq" });
+    for (const { paint, de } of eq) {
+      grid.append(paintRow(paint, { de, onAction: setSelected, actionLabel: "pick" }));
+    }
+    card.append(grid);
+  } else {
+    card.append(el("div", { class: "empty", style: "margin-top:8px" },
+      "Enable at least one brand above to see alternatives."));
+  }
+  box.append(card);
+}
+
+// init
+renderNav("browse");
+renderBrandFilter();
+wireThresholdSlider();
+renderSelectionSummary();
+renderBrowse();
+renderBrowseDetail();
+
+onBrandsOrThresholdChange(() => { renderBrowseDetail(); });
+onSelectionChange(() => { renderSelectionSummary(); renderBrowse(); renderBrowseDetail(); });
+
+document.getElementById("browseBrand").addEventListener("change", e => {
+  state.browseBrand = e.target.value;
+  const ranges = RANGES_BY_BRAND.get(state.browseBrand) || [];
+  state.browseRange = ranges[0];
+  saveState();
+  renderBrowse();
+});
+document.getElementById("browseRange").addEventListener("change", e => {
+  state.browseRange = e.target.value;
+  saveState();
+  renderBrowse();
+});
+</script>
+</body>
+</html>

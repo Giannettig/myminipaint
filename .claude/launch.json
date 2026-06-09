@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "myminipaint",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "5274"],
+      "port": 5274,
+      "autoPort": true
+    }
+  ]
+}

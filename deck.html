@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyMiniPaint — deck of palettes</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>MyMiniPaint</h1>
+  <span class="tagline">curated palette cards — each colour live-matched to paints in your active brands</span>
+  <nav class="nav" id="siteNav"></nav>
+</header>
+
+<main>
+
+  <!-- Brand filter applies to all matched paints below -->
+  <div class="panel">
+    <h2>Match palettes against</h2>
+    <div class="filter-bar" id="brandFilter"></div>
+    <div class="paint-meta" style="margin-top:8px">
+      Same idea as the physical Deck of Many Colors — a themed colour scheme
+      per card — but instead of static GW codes, every swatch is matched live
+      to the closest paint in <em>your</em> active brands. Toggle brands above
+      and watch the recommendations swap in real time.
+    </div>
+  </div>
+
+  <!-- Featured curated deck -->
+  <div class="panel">
+    <h2>Featured deck</h2>
+    <div class="filter-bar" id="themeFilter" style="margin-bottom:14px"></div>
+    <div id="featuredGrid" class="deck-grid"></div>
+  </div>
+
+  <!-- User-saved palettes (cloned from featured, or custom-built below) -->
+  <div class="panel">
+    <h2>My palettes</h2>
+    <div id="savedGrid" class="deck-grid"></div>
+  </div>
+
+  <!-- Build your own -->
+  <div class="panel">
+    <h2>Build your own card</h2>
+    <div class="row" style="margin-bottom:10px">
+      <input type="text" id="customTitle" placeholder="palette title — e.g. &quot;Crimson Knight&quot;" style="max-width:300px">
+      <input type="text" id="customTheme" placeholder="theme tag (optional) — e.g. fantasy, sci-fi" style="max-width:220px">
+    </div>
+    <div id="customSwatches" class="custom-swatches"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="addCustomSwatch">+ add colour</button>
+      <button id="saveCustom" class="primary">save as palette</button>
+      <span class="paint-meta" id="customStatus"></span>
+    </div>
+  </div>
+
+</main>
+
+<footer>
+  Paint data from
+  <a href="https://github.com/Arcturus5404/miniature-paints" target="_blank">Arcturus5404/miniature-paints</a>
+  (MIT, © Rick Fleuren / Miniature Painter Pro).
+  ΔE-2000 color science · no tracking · works offline.
+</footer>
+
+<script src="data/paints.js"></script>
+<script src="app.js"></script>
+<script>
+"use strict";
+
+// ============================================================
+// Featured deck — curated themed palettes.
+//
+// Each card has 4-6 swatches with a role name (basecoat / highlight / metal /
+// shadow / accent). The swatches store HEX only — LAB and the matched paint
+// are computed at render time, so the same card adapts to whichever brands
+// the user has enabled in the brand filter. Roles aren't enforced anywhere;
+// they're just labels for the painter (a "metal" swatch will still match
+// against non-metallic paints if that's all the brand has).
+//
+// Designed to feel like a real Ninjon-style deck — every palette should be
+// directly paintable on a 28mm miniature scene without further thinking.
+// ============================================================
+const FEATURED_DECK = [
+  {
+    id: "f_crimson_knight",
+    title: "Crimson Knight",
+    theme: "fantasy",
+    blurb: "Classic armored hero — deep red cloth, ornate gold, silver plate, leather.",
+    swatches: [
+      { role: "cloth basecoat",    hex: "#63001D" },  // Ruby Red (NA19) ΔE 8.1
+      { role: "cloth highlight",   hex: "#B54743" },  // Red Flesh (NA03) ΔE 5.9
+      { role: "gold metal",        hex: "#E0B812" },  // Desert Brown (NA46) ΔE 9.4
+      { role: "silver metal",      hex: "#84898C" },  // Granite Stone (NA14) ΔE 8.1
+      { role: "leather strap",     hex: "#451F01" },  // Chestnut Brown (NA42) ΔE 5.4
+    ],
+  },
+  {
+    id: "f_bone_marsh",
+    title: "Bone Marsh",
+    theme: "fantasy",
+    blurb: "Skeletal undead wading through a rotted swamp. Bone, decay, rust, soot.",
+    swatches: [
+      { role: "bone basecoat",     hex: "#8F7431" },  // Earth Brown (NA45) ΔE 12.7
+      { role: "bone highlight",    hex: "#F5E6A4" },  // Snake Fang (NA40) ΔE 5.8
+      { role: "decay green",       hex: "#4C780E" },  // Elven Green (NA37) ΔE 10.3
+      { role: "rust accent",       hex: "#8F3D01" },  // Brutal Brown (NA43) ΔE 7.2
+      { role: "deep shadow",       hex: "#24261D" },  // Slate Grey (NA10) ΔE 5.2
+    ],
+  },
+  {
+    id: "f_imperial_gold",
+    title: "Imperial Gold",
+    theme: "fantasy",
+    blurb: "Golden-armoured paragon hero. Old gold, deep crimson cape, ivory, black.",
+    swatches: [
+      { role: "gold basecoat",     hex: "#8F7431" },  // Earth Brown (NA45) ΔE 4.3
+      { role: "gold highlight",    hex: "#D1C664" },  // Yellow Sand (NA47) ΔE 5.7
+      { role: "cape crimson",      hex: "#63001D" },  // Ruby Red (NA19) ΔE 7.9
+      { role: "ivory cloth",       hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 7.7
+      { role: "black recess",      hex: "#010105" },  // Outlining Black (AUX02) ΔE 5.6
+    ],
+  },
+  {
+    id: "f_imperial_fist_nocturna",
+    title: "Imperial Fist (Nocturna)",
+    theme: "sci-fi",
+    blurb: "Imperial Fists yellow power armour, mapped to the Nocturna N-Paint range. " +
+      "Warm yellow base over a brown-purple shadow, climbing to a pale cream edge.",
+    swatches: [
+      { role: "shadow",            hex: "#452A3A" },  // Nocturne Skin (NA02) ΔE 0.0
+      { role: "armour base",       hex: "#E0B812" },  // Desert Brown (NA46) ΔE 0.0
+      { role: "first highlight",   hex: "#FCFA00" },  // Sunny Yellow (NA48) ΔE 0.0
+      { role: "edge highlight",    hex: "#F5E6A4" },  // Snake Fang (NA40) ΔE 0.0
+      { role: "bone / primer",     hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 0.0
+    ],
+  },
+  {
+    id: "f_cyberpunk_neon",
+    title: "Cyberpunk Neon",
+    theme: "sci-fi",
+    blurb: "Wet-street operative — neon teal glow, hot magenta hair, dark gunmetal.",
+    swatches: [
+      { role: "neon teal",         hex: "#02AFB5" },  // Spirit Blue (NA30) ΔE 11.2
+      { role: "hot magenta",       hex: "#C9024E" },  // Demon Red (NA21) ΔE 14.7
+      { role: "gunmetal",          hex: "#222B33" },  // Darknes Grey (NA11) ΔE 6.9
+      { role: "deep black",        hex: "#010105" },  // Outlining Black (AUX02) ΔE 2.7
+      { role: "ice white",         hex: "#FCFCFC" },  // Sketching White (AUX01) ΔE 4.4
+    ],
+  },
+  {
+    id: "f_forest_ranger",
+    title: "Forest Ranger",
+    theme: "nature",
+    blurb: "Hooded scout in deep woodland — mossy cloak, leather, dull steel.",
+    swatches: [
+      { role: "moss cloak",        hex: "#035E17" },  // Orc Green (NA36) ΔE 9.6
+      { role: "moss highlight",    hex: "#90AB00" },  // Army Green (NA38) ΔE 8.9
+      { role: "leather strap",     hex: "#451F01" },  // Chestnut Brown (NA42) ΔE 8.4
+      { role: "linen tunic",       hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 9.3
+      { role: "dull steel",        hex: "#84898C" },  // Granite Stone (NA14) ΔE 4.2
+    ],
+  },
+  {
+    id: "f_necron_dynasty",
+    title: "Necron Dynasty",
+    theme: "sci-fi",
+    blurb: "Ancient alien metal — black gunmetal with glowing emerald conduits.",
+    swatches: [
+      { role: "gunmetal body",     hex: "#222B33" },  // Darknes Grey (NA11) ΔE 7.4
+      { role: "edge silver",       hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 10.3
+      { role: "glow green",        hex: "#5ED60B" },  // Poison Green (NA39) ΔE 13.5
+      { role: "copper trim",       hex: "#B57604" },  // Leather Brown (NA44) ΔE 10.9
+      { role: "ivory accent",      hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 5.9
+    ],
+  },
+  {
+    id: "f_blood_chapter",
+    title: "Blood Chapter",
+    theme: "sci-fi",
+    blurb: "Crimson power armour — blood red plates, gold ornaments, black joints.",
+    swatches: [
+      { role: "armour base",       hex: "#63001D" },  // Ruby Red (NA19) ΔE 6.6
+      { role: "armour edge",       hex: "#B54743" },  // Red Flesh (NA03) ΔE 5.9
+      { role: "gold trim",         hex: "#E0B812" },  // Desert Brown (NA46) ΔE 9.4
+      { role: "black joint",       hex: "#010105" },  // Outlining Black (AUX02) ΔE 4.3
+      { role: "ivory scroll",      hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 7.4
+    ],
+  },
+  {
+    id: "f_marine_blue",
+    title: "Marine Blue",
+    theme: "sci-fi",
+    blurb: "Classic blue power armour — deep ultramarine, edge highlights, gold trim.",
+    swatches: [
+      { role: "armour base",       hex: "#2E516B" },  // Blue Mountain (NA12) ΔE 8.7
+      { role: "armour edge",       hex: "#5554D1" },  // Ghost Blue (NA29) ΔE 13.2
+      { role: "gold trim",         hex: "#E0B812" },  // Desert Brown (NA46) ΔE 10.7
+      { role: "black joint",       hex: "#010105" },  // Outlining Black (AUX02) ΔE 4.3
+      { role: "white scroll",      hex: "#FCFCFC" },  // Sketching White (AUX01) ΔE 4.6
+    ],
+  },
+  {
+    id: "f_plague_legion",
+    title: "Plague Legion",
+    theme: "sci-fi",
+    blurb: "Corroded power armour — pale sickly green, rust, mottled bone, brass.",
+    swatches: [
+      { role: "sickly base",       hex: "#90AB00" },  // Army Green (NA38) ΔE 14.3
+      { role: "highlight pus",     hex: "#F5E6A4" },  // Snake Fang (NA40) ΔE 7.6
+      { role: "rust streak",       hex: "#8F3D01" },  // Brutal Brown (NA43) ΔE 5.5
+      { role: "bone mottle",       hex: "#D1C664" },  // Yellow Sand (NA47) ΔE 9.7
+      { role: "brass trim",        hex: "#8F7431" },  // Earth Brown (NA45) ΔE 4.9
+    ],
+  },
+  {
+    id: "f_autumn_witch",
+    title: "Autumn Witch",
+    theme: "fantasy",
+    blurb: "Hedge-witch in autumn — burnt orange shawl, deep aubergine robe, ochre.",
+    swatches: [
+      { role: "shawl orange",      hex: "#FC5D00" },  // Orange Rust (NA23) ΔE 10.9
+      { role: "robe aubergine",    hex: "#452A3A" },  // Nocturne Skin (NA02) ΔE 5.8
+      { role: "ochre trim",        hex: "#B57604" },  // Leather Brown (NA44) ΔE 6.5
+      { role: "rust shadow",       hex: "#451F01" },  // Chestnut Brown (NA42) ΔE 9.1
+      { role: "bone hand",         hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 8.7
+    ],
+  },
+  {
+    id: "f_frostbite",
+    title: "Frostbite",
+    theme: "fantasy",
+    blurb: "Ice-bound warrior — pale ice blue, frosted white, dark navy, dull steel.",
+    swatches: [
+      { role: "ice blue base",     hex: "#8E96E6" },  // Ignis Fatuus (NA31) ΔE 11.4
+      { role: "frost highlight",   hex: "#FCFCFC" },  // Sketching White (AUX01) ΔE 5.4
+      { role: "deep navy",         hex: "#222B33" },  // Darknes Grey (NA11) ΔE 11.0
+      { role: "dull steel",        hex: "#84898C" },  // Granite Stone (NA14) ΔE 4.2
+      { role: "leather strap",     hex: "#302100" },  // Mud Brown (NA41) ΔE 6.7
+    ],
+  },
+  {
+    id: "f_desert_raider",
+    title: "Desert Raider",
+    theme: "nature",
+    blurb: "Sun-bleached nomad — tan wrap, ochre cloth, rusted iron, ivory bone.",
+    swatches: [
+      { role: "tan wrap",          hex: "#FFD69E" },  // Elven Flesh (NA07) ΔE 12.7
+      { role: "ochre cloth",       hex: "#8F7431" },  // Earth Brown (NA45) ΔE 6.0
+      { role: "rust iron",         hex: "#8F3D01" },  // Brutal Brown (NA43) ΔE 7.4
+      { role: "ivory bone",        hex: "#F5E6A4" },  // Snake Fang (NA40) ΔE 7.7
+      { role: "shadow umber",      hex: "#302100" },  // Mud Brown (NA41) ΔE 6.0
+    ],
+  },
+  {
+    id: "f_verdigris_ancient",
+    title: "Verdigris Ancient",
+    theme: "fantasy",
+    blurb: "Corroded bronze statue — verdigris green over old bronze, ochre dust.",
+    swatches: [
+      { role: "verdigris",         hex: "#02AFB5" },  // Spirit Blue (NA30) ΔE 17.3
+      { role: "bronze base",       hex: "#8F3D01" },  // Brutal Brown (NA43) ΔE 9.1
+      { role: "bronze edge",       hex: "#B57604" },  // Leather Brown (NA44) ΔE 9.6
+      { role: "ochre dust",        hex: "#8F7431" },  // Earth Brown (NA45) ΔE 7.2
+      { role: "deep recess",       hex: "#24261D" },  // Slate Grey (NA10) ΔE 6.0
+    ],
+  },
+  {
+    id: "f_corporate_marine",
+    title: "Corporate Marine",
+    theme: "sci-fi",
+    blurb: "Clean futuristic trooper — white armour, hot orange visor, gunmetal.",
+    swatches: [
+      { role: "white armour",      hex: "#FCFCFC" },  // Sketching White (AUX01) ΔE 4.9
+      { role: "armour shade",      hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 11.7
+      { role: "hot orange visor",  hex: "#FC5D00" },  // Orange Rust (NA23) ΔE 5.3
+      { role: "gunmetal joints",   hex: "#222B33" },  // Darknes Grey (NA11) ΔE 6.9
+      { role: "blue accent",       hex: "#2E516B" },  // Blue Mountain (NA12) ΔE 7.0
+    ],
+  },
+  {
+    id: "f_necromancer",
+    title: "Necromancer",
+    theme: "fantasy",
+    blurb: "Dark mage — black robes, deep violet trim, sickly green glow, dull gold.",
+    swatches: [
+      { role: "robe black",        hex: "#010105" },  // Outlining Black (AUX02) ΔE 6.4
+      { role: "violet trim",       hex: "#2B0138" },  // Dead Purple (NA17) ΔE 8.2
+      { role: "glow green",        hex: "#5ED60B" },  // Poison Green (NA39) ΔE 6.2
+      { role: "bone hand",         hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 8.1
+      { role: "dull gold",         hex: "#8F7431" },  // Earth Brown (NA45) ΔE 2.8
+    ],
+  },
+  {
+    id: "f_eshin_skaven",
+    theme: "fantasy",
+    title: "Eshin Skaven",
+    blurb: "Clan Eshin assassin — black ninja garb, dirty rat fur, warpstone-poison blade, pink snout, ivory fang.",
+    swatches: [
+      { role: "cloak black",       hex: "#010105" },  // Outlining Black (AUX02) ΔE 4.4
+      { role: "fur brown",         hex: "#695F5C" },  // Pilgrim Grey (NA13) ΔE 12.6
+      { role: "warpstone green",   hex: "#90AB00" },  // Army Green (NA38) ΔE 8.4
+      { role: "snout flesh",       hex: "#CF967C" },  // Warrior Skin (NA05) ΔE 6.9
+      { role: "bone fang",         hex: "#FFD69E" },  // Elven Flesh (NA07) ΔE 7.4
+    ],
+  },
+  {
+    id: "f_plague_doctor",
+    title: "Plague Doctor",
+    theme: "fantasy",
+    blurb: "Gothic horror — black leather, deep crimson lining, ivory beak, brass.",
+    swatches: [
+      { role: "leather black",     hex: "#010105" },  // Outlining Black (AUX02) ΔE 5.6
+      { role: "crimson lining",    hex: "#63001D" },  // Ruby Red (NA19) ΔE 5.7
+      { role: "ivory beak",        hex: "#C9C0B1" },  // Sand Grey (NA15) ΔE 6.2
+      { role: "brass buckle",      hex: "#8F7431" },  // Earth Brown (NA45) ΔE 4.3
+      { role: "shadow umber",      hex: "#302100" },  // Mud Brown (NA41) ΔE 8.8
+    ],
+  },
+];
+
+// ============================================================
+// State for the deck page
+// ============================================================
+let palettes = loadPalettes();
+let themeFilter = null;   // null or one of the theme tags
+
+// Custom palette builder — held in memory until "save"
+let customSwatches = [
+  { role: "basecoat",  hex: "#7A1018" },
+  { role: "highlight", hex: "#C8252C" },
+  { role: "shadow",    hex: "#1A1A1A" },
+  { role: "accent",    hex: "#C8A24A" },
+];
+
+// ============================================================
+// Rendering
+// ============================================================
+function renderThemeFilter() {
+  const bar = document.getElementById("themeFilter");
+  bar.innerHTML = "";
+  bar.append(el("span", { class: "label" }, "theme:"));
+  const themes = [...new Set(FEATURED_DECK.map(c => c.theme))];
+  for (const t of themes) {
+    const active = themeFilter === t;
+    const chip = el("label", { class: "chip" + (active ? " active" : "") }, t);
+    chip.addEventListener("click", e => {
+      e.preventDefault();
+      themeFilter = active ? null : t;
+      renderThemeFilter();
+      renderFeatured();
+    });
+    bar.append(chip);
+  }
+  if (themeFilter) {
+    const clr = el("label", { class: "chip" }, "× clear");
+    clr.addEventListener("click", e => {
+      e.preventDefault();
+      themeFilter = null;
+      renderThemeFilter();
+      renderFeatured();
+    });
+    bar.append(clr);
+  }
+}
+
+function renderFeatured() {
+  const grid = document.getElementById("featuredGrid");
+  grid.innerHTML = "";
+  const cards = themeFilter
+    ? FEATURED_DECK.filter(c => c.theme === themeFilter)
+    : FEATURED_DECK;
+  for (const card of cards) {
+    grid.append(renderCard(card, { mode: "featured" }));
+  }
+}
+
+function renderSaved() {
+  const grid = document.getElementById("savedGrid");
+  grid.innerHTML = "";
+  if (!palettes.length) {
+    grid.append(el("div", { class: "empty" },
+      "No saved palettes yet. Save a featured card with the heart, or build your own below."));
+    return;
+  }
+  for (const p of palettes) {
+    grid.append(renderCard(p, { mode: "saved" }));
+  }
+}
+
+// Fallback art for custom palettes or when an illustration fails to load —
+// diagonal gradient stripes from the palette's own swatches.
+function gradientFromSwatches(swatches) {
+  const stops = swatches.map((s, i) => {
+    const start = Math.round((i / swatches.length) * 100);
+    const end = Math.round(((i + 1) / swatches.length) * 100);
+    return `${s.hex} ${start}%, ${s.hex} ${end}%`;
+  }).join(", ");
+  return `linear-gradient(135deg, ${stops})`;
+}
+
+// Card body — same shape for featured / saved / custom-preview, only the
+// header buttons differ. Featured cards have a generated illustration in
+// data/deck_images/ keyed by card.id; saved palettes inherit that image if
+// they were cloned from a featured card (sourceId), and fall back to a
+// gradient strip from their own swatches for cards built from scratch.
+function renderCard(card, opts) {
+  const wrap = el("div", { class: "deck-card" });
+
+  // Resolve illustration source. Featured cards always use their own file.
+  // Saved palettes use the source card's image if cloned; custom palettes
+  // fall back to a gradient generated from their own swatches.
+  const imageKey = opts.mode === "featured" ? card.id : (card.sourceId || null);
+  const imageSrc = imageKey ? `data/deck_images/${imageKey}.jpg` : null;
+
+  const art = el("div", { class: "deck-art" });
+  if (imageSrc) {
+    const img = el("img", { class: "deck-art-img", src: imageSrc, alt: card.title });
+    // If the image fails to load (offline, missing file), fall back to the
+    // gradient so the card still has visual identity.
+    img.addEventListener("error", () => {
+      img.remove();
+      art.style.background = gradientFromSwatches(card.swatches);
+    });
+    art.append(img);
+  } else {
+    art.style.background = gradientFromSwatches(card.swatches);
+  }
+  // Bottom swatch strip — the palette itself, overlaid on the art so the
+  // painter sees illustration + paint colours together at a glance.
+  const strip = el("div", { class: "deck-swatch-strip" });
+  for (const sw of card.swatches) {
+    strip.append(el("span", { class: "deck-strip-swatch",
+      style: `background:${sw.hex}`, title: `${sw.role} · ${sw.hex}` }));
+  }
+  art.append(strip);
+  art.append(el("span", { class: "deck-theme-tag" }, card.theme || "custom"));
+  wrap.append(art);
+
+  // Title row
+  const titleRow = el("div", { class: "deck-title-row" });
+  titleRow.append(el("div", { class: "deck-title" }, card.title || "(untitled)"));
+  if (opts.mode === "featured") {
+    const isSaved = palettes.some(p => p.sourceId === card.id);
+    const saveBtn = el("button", { class: isSaved ? "" : "primary" },
+      isSaved ? "saved ✓" : "+ save");
+    saveBtn.addEventListener("click", () => {
+      if (isSaved) return;
+      palettes.unshift({
+        id: newPaletteId(),
+        title: card.title,
+        theme: card.theme,
+        blurb: card.blurb,
+        sourceId: card.id,
+        swatches: card.swatches.map(s => ({ ...s })),
+      });
+      savePalettes(palettes);
+      renderFeatured();
+      renderSaved();
+    });
+    titleRow.append(saveBtn);
+  } else if (opts.mode === "saved") {
+    const renameBtn = el("button", {}, "rename");
+    renameBtn.addEventListener("click", () => {
+      const next = prompt("New title:", card.title);
+      if (next && next.trim()) {
+        card.title = next.trim();
+        savePalettes(palettes);
+        renderSaved();
+      }
+    });
+    titleRow.append(renameBtn);
+    const delBtn = el("button", {}, "delete");
+    delBtn.addEventListener("click", () => {
+      if (!confirm(`Delete "${card.title}"?`)) return;
+      palettes = palettes.filter(p => p.id !== card.id);
+      savePalettes(palettes);
+      renderFeatured();
+      renderSaved();
+    });
+    titleRow.append(delBtn);
+  }
+  wrap.append(titleRow);
+
+  if (card.blurb) {
+    wrap.append(el("div", { class: "deck-blurb" }, card.blurb));
+  }
+
+  // Matched paints — one row per swatch
+  const matches = matchPaletteToActiveBrands(card);
+  const rows = el("div", { class: "deck-matches" });
+  for (const m of matches) {
+    rows.append(renderMatchRow(m));
+  }
+  wrap.append(rows);
+
+  return wrap;
+}
+
+function renderMatchRow({ swatch, hit }) {
+  const row = el("div", { class: "deck-match-row" });
+  row.append(el("span", { class: "swatch deck-target-swatch",
+    style: `background:${swatch.hex}`, title: `target ${swatch.hex}` }));
+  const meta = el("div", { class: "deck-match-meta" });
+  meta.append(el("div", { class: "deck-match-role" }, swatch.role || "—"));
+  if (hit) {
+    const p = hit.paint;
+    const nameLine = el("div", { class: "paint-name" }, p.name);
+    if (p.type && p.type !== "base") {
+      nameLine.append(el("span", { class: "paint-type-tag " + p.type }, p.type));
+    }
+    meta.append(nameLine);
+    const sub = p.code ? `${p.range} · ${p.code}` : p.range;
+    meta.append(el("div", { class: "paint-meta" }, sub));
+  } else {
+    meta.append(el("div", { class: "paint-meta" }, "(enable a brand above)"));
+  }
+  row.append(meta);
+  if (hit) {
+    row.append(el("span", { class: "swatch deck-match-swatch",
+      style: `background:${hit.paint.rgb}`, title: `${hit.paint.name} ${hit.paint.rgb}` }));
+    row.append(el("span", { class: "delta " + deltaETier(hit.de) }, "ΔE " + hit.de.toFixed(1)));
+    const useBtn = el("button", {}, "use");
+    useBtn.title = `pick ${hit.paint.name} in studio for ladder/compare`;
+    useBtn.addEventListener("click", () => {
+      setSelected(hit.paint);
+      window.location.href = "index.html";
+    });
+    row.append(useBtn);
+  }
+  return row;
+}
+
+// ============================================================
+// Custom palette builder
+// ============================================================
+function renderCustom() {
+  const box = document.getElementById("customSwatches");
+  box.innerHTML = "";
+  customSwatches.forEach((sw, idx) => {
+    const slot = el("div", { class: "custom-swatch-slot" });
+    const colorIn = el("input", { type: "color", value: sw.hex.toLowerCase() });
+    colorIn.addEventListener("input", e => {
+      customSwatches[idx].hex = e.target.value.toUpperCase();
+      renderCustomPreview();
+    });
+    slot.append(colorIn);
+    const roleIn = el("input", { type: "text", value: sw.role,
+      placeholder: "role (e.g. basecoat)" });
+    roleIn.style.maxWidth = "180px";
+    roleIn.addEventListener("input", e => {
+      customSwatches[idx].role = e.target.value;
+    });
+    slot.append(roleIn);
+    const rm = el("button", {}, "−");
+    rm.title = "remove this colour";
+    rm.addEventListener("click", () => {
+      if (customSwatches.length <= 1) return;
+      customSwatches.splice(idx, 1);
+      renderCustom();
+      renderCustomPreview();
+    });
+    slot.append(rm);
+    box.append(slot);
+  });
+  renderCustomPreview();
+}
+
+// Live preview card for the custom builder — rendered as a third card next to
+// the swatch inputs so the painter sees the match result as they pick colours.
+function renderCustomPreview() {
+  let preview = document.getElementById("customPreview");
+  if (!preview) {
+    preview = el("div", { id: "customPreview", style: "margin-top:16px" });
+    document.getElementById("customSwatches").after(preview);
+  }
+  preview.innerHTML = "";
+  const card = {
+    id: "preview",
+    title: document.getElementById("customTitle").value || "(untitled preview)",
+    theme: document.getElementById("customTheme").value || "custom",
+    blurb: "Live preview — save below to keep this card.",
+    swatches: customSwatches,
+  };
+  // Reuse renderCard with mode "preview" so nothing tries to save/delete.
+  const cardEl = renderCard(card, { mode: "preview" });
+  // Strip any buttons that snuck in from the row (renderCard's row guards
+  // already skip save/rename/delete for unknown modes, but be defensive).
+  cardEl.querySelector(".deck-title-row")?.querySelectorAll("button")
+    .forEach(b => b.remove());
+  preview.append(cardEl);
+}
+
+document.getElementById("addCustomSwatch").addEventListener("click", () => {
+  customSwatches.push({ role: "accent", hex: "#888888" });
+  renderCustom();
+});
+document.getElementById("saveCustom").addEventListener("click", () => {
+  const title = document.getElementById("customTitle").value.trim();
+  const status = document.getElementById("customStatus");
+  if (!title) { status.textContent = "title required."; return; }
+  palettes.unshift({
+    id: newPaletteId(),
+    title,
+    theme: document.getElementById("customTheme").value.trim() || "custom",
+    blurb: "",
+    swatches: customSwatches.map(s => ({ ...s })),
+  });
+  savePalettes(palettes);
+  status.textContent = `saved "${title}".`;
+  document.getElementById("customTitle").value = "";
+  renderSaved();
+});
+document.getElementById("customTitle").addEventListener("input", renderCustomPreview);
+document.getElementById("customTheme").addEventListener("input", renderCustomPreview);
+
+// ============================================================
+// Init
+// ============================================================
+renderNav("deck");
+renderBrandFilter();
+renderThemeFilter();
+renderFeatured();
+renderSaved();
+renderCustom();
+
+// Brand filter toggles ripple through to every matched-paint row.
+onBrandsOrThresholdChange(() => {
+  renderFeatured();
+  renderSaved();
+  renderCustomPreview();
+});
+</script>
+</body>
+</html>

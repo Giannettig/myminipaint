@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyMiniPaint — pick a paint, see alternatives</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>MyMiniPaint</h1>
+  <span class="tagline">pick a paint, see alternatives across other manufacturers</span>
+  <nav class="nav" id="siteNav"></nav>
+</header>
+
+<main>
+
+  <!-- Brand filter — alternatives side ONLY -->
+  <div class="panel">
+    <h2>Show alternatives from</h2>
+    <div class="filter-bar" id="brandFilter"></div>
+    <div class="threshold-bar" style="margin-top:10px">
+      <span class="label">match threshold ΔE&lt;</span>
+      <input type="range" id="thresholdSlider" min="2" max="15" step="0.5" value="5">
+      <span id="thresholdValue">5.0</span>
+    </div>
+    <div class="paint-meta" style="margin-top:8px">
+      Brand filter applies to the alternatives below, and to the picker whenever a colour or type chip is active.
+      Pure name search (no chip) stays brand-agnostic so you can still look up paints you don't own.
+    </div>
+  </div>
+
+  <!-- Pick a paint -->
+  <div class="panel">
+    <h2>Pick a paint</h2>
+    <div class="filter-bar" id="familyChips" style="margin-bottom:8px"></div>
+    <div class="filter-bar" id="typeChips" style="margin-bottom:10px"></div>
+    <div class="row">
+      <input type="text" id="searchInput" placeholder='Type any paint name — e.g. "sunny yellow", "khorne red", "mefiston"' autocomplete="off">
+      <button id="clearSearch">clear</button>
+    </div>
+    <div id="searchSuggestions" style="margin-top:10px"></div>
+  </div>
+
+  <!-- Picked paint + alternatives -->
+  <div class="panel" id="pickedPanel">
+    <h2 id="pickedHeading">Your pick</h2>
+    <div id="pickedDetail"></div>
+  </div>
+
+  <!-- Shadow / highlight ladder for the picked paint -->
+  <div class="panel" id="ladderPanel">
+    <h2>Shadow / highlight ladder</h2>
+    <div class="threshold-bar" style="margin-bottom:14px">
+      <span class="label">contrast intensity (ΔL)</span>
+      <input type="range" id="contrastSlider" min="5" max="25" step="1" value="15">
+      <span id="contrastValue">15</span>
+    </div>
+    <div class="threshold-bar" style="margin-bottom:14px">
+      <span class="label">shadow style</span>
+      <div class="filter-bar" id="shadowStyleControl"></div>
+    </div>
+    <div id="ladder"></div>
+  </div>
+
+</main>
+
+<footer>
+  Paint data from
+  <a href="https://github.com/Arcturus5404/miniature-paints" target="_blank">Arcturus5404/miniature-paints</a>
+  (MIT, © Rick Fleuren / Miniature Painter Pro).
+  ΔE-2000 color science · no tracking · works offline.
+</footer>
+
+<script src="data/paints.js"></script>
+<script src="app.js"></script>
+<script>
+"use strict";
+
+function renderSuggestions() {
+  const q = document.getElementById("searchInput").value.trim();
+  const fam = state.colorFamily;
+  const type = state.paintType;
+  const box = document.getElementById("searchSuggestions");
+  box.innerHTML = "";
+
+  let matches;
+  let mode;
+  // Rule: any active chip (family/type) means the user is browsing what they
+  // own — brand filter applies. Pure name search (no chip) stays brand-agnostic
+  // so you can still look up paints you don't currently own to compare.
+  const chipActive = !!(fam || type);
+  if (q) {
+    matches = searchPaints(q, { limit: 20, family: fam, type, restrictToBrands: chipActive });
+    mode = chipActive ? "search-filtered" : "search";
+  } else if (chipActive) {
+    matches = listPaintsByFilter({ family: fam, type, respectBrandFilter: true }).slice(0, 80);
+    mode = "browse";
+  } else {
+    return;  // nothing to filter on
+  }
+
+  if (!matches.length) {
+    let msg;
+    if (q) msg = "No paint name matches that. Try a fragment, or a typo — fuzzy is on.";
+    else if (state.brands.size < BRANDS.length)
+      msg = `No paints match those filters in your active brands — try enabling more brands above.`;
+    else msg = "No paints match those filters.";
+    box.append(el("div", { class: "empty" }, msg));
+    return;
+  }
+
+  if (mode === "browse") {
+    const parts = [];
+    if (fam) parts.push(`"${fam}" family`);
+    if (type) parts.push(type);
+    parts.push("in your active brands");
+    box.append(el("div", { class: "paint-meta", style: "margin-bottom:6px" },
+      `${matches.length} paint${matches.length === 1 ? "" : "s"} · ${parts.join(" · ")} · dark → light`));
+  }
+
+  for (const m of matches) {
+    box.append(paintRow(m, {
+      onClick: setSelected,
+      actionLabel: "pick",
+      onAction: setSelected,
+    }));
+  }
+}
+
+function renderFamilyChips() {
+  const bar = document.getElementById("familyChips");
+  bar.innerHTML = "";
+  bar.append(el("span", { class: "label" }, "filter by colour:"));
+  for (const fam of COLOR_FAMILIES) {
+    const isActive = state.colorFamily === fam.id;
+    const chip = el("label", { class: "chip family" + (isActive ? " active" : "") });
+    chip.append(el("span", { class: "fam-dot", style: `background:${fam.swatch}` }));
+    chip.append(document.createTextNode(fam.label));
+    chip.addEventListener("click", e => {
+      e.preventDefault();
+      state.colorFamily = isActive ? null : fam.id;
+      saveState();
+      renderFamilyChips();
+      renderSuggestions();
+    });
+    bar.append(chip);
+  }
+}
+
+const PAINT_TYPE_CHIPS = [
+  { id: "metallic", label: "metallic", swatch: "#B8A268" },
+  { id: "ink",      label: "ink",      swatch: "#2E3A8C" },
+  { id: "wash",     label: "wash",     swatch: "#5C3D24" },
+];
+function renderTypeChips() {
+  const bar = document.getElementById("typeChips");
+  bar.innerHTML = "";
+  bar.append(el("span", { class: "label" }, "filter by type:"));
+  for (const t of PAINT_TYPE_CHIPS) {
+    const isActive = state.paintType === t.id;
+    const chip = el("label", { class: "chip family" + (isActive ? " active" : "") });
+    chip.append(el("span", { class: "fam-dot", style: `background:${t.swatch}` }));
+    chip.append(document.createTextNode(t.label));
+    chip.addEventListener("click", e => {
+      e.preventDefault();
+      state.paintType = isActive ? null : t.id;
+      saveState();
+      renderTypeChips();
+      renderSuggestions();
+    });
+    bar.append(chip);
+  }
+}
+
+function renderPicked() {
+  const heading = document.getElementById("pickedHeading");
+  const box = document.getElementById("pickedDetail");
+  box.innerHTML = "";
+  if (!state.selectedPaintId) {
+    heading.textContent = "Your pick";
+    box.append(el("div", { class: "empty" },
+      "Pick a paint above. Then alternatives from your active brands will show up here."));
+    return;
+  }
+  const p = byId.get(state.selectedPaintId);
+  if (!p) {
+    box.append(el("div", { class: "empty" }, "Paint not found."));
+    return;
+  }
+  const cmp = state.compareWithId ? byId.get(state.compareWithId) : null;
+
+  // Heading
+  heading.textContent = cmp
+    ? `Compare: ${p.name}  vs.  ${cmp.name}`
+    : `Your pick: ${p.name}`;
+
+  // Hero — either single big pick OR side-by-side compare
+  if (cmp) {
+    box.append(renderComparePair(p, cmp));
+  } else {
+    box.append(renderSinglePick(p));
+  }
+
+  // Alternatives — brand-filtered. Always shows the closest matches, with ΔE pills
+  // tinted by tier so over-threshold matches are visually distinct.
+  const eq = nearestEquivalents(p, { excludeRange: true, threshold: state.threshold, limit: 30, minResults: 8 });
+  const activeBrands = [...state.brands].join(", ");
+  box.append(el("h3", { style: "margin:20px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);font-weight:600" },
+    `Closest alternatives in ${activeBrands} — click any to compare side-by-side`));
+  if (!eq.length) {
+    box.append(el("div", { class: "empty" },
+      "Enable at least one brand above to see alternatives."));
+    return;
+  }
+  for (const { paint, de, brandTop } of eq) {
+    const row = paintRow(paint, {
+      de,
+      onClick: setCompareWith,
+      actionLabel: "compare",
+      onAction: setCompareWith,
+    });
+    if (brandTop) {
+      const tag = el("span", {
+        style: "margin-left:8px;padding:2px 7px;border-radius:999px;background:var(--accent-soft);" +
+               "color:var(--accent);font-size:10px;font-weight:600;letter-spacing:0.6px;text-transform:uppercase;",
+      }, `closest in ${paint.brand}`);
+      row.querySelector(".paint-name")?.append(tag);
+    }
+    if (state.compareWithId === paint.id) row.classList.add("is-compared");
+    box.append(row);
+  }
+}
+
+function renderSinglePick(p) {
+  const head = el("div", { class: "detail-head" });
+  head.append(el("span", { class: "swatch swatch-lg", style: `background:${p.rgb};width:88px;height:88px` }));
+  const meta = el("div");
+  meta.append(el("div", { class: "paint-name", style: "font-size:20px" }, p.name));
+  const sub = p.code ? `${p.brand} · ${p.range} · ${p.code} · ${p.rgb}` : `${p.brand} · ${p.range} · ${p.rgb}`;
+  meta.append(el("div", { class: "paint-meta", style: "font-size:13px" }, sub));
+  head.append(meta);
+  const change = el("button", {}, "change");
+  change.addEventListener("click", () => {
+    clearSelected();
+    document.getElementById("searchInput").focus();
+  });
+  change.style.marginLeft = "auto";
+  head.append(change);
+  return head;
+}
+
+function renderComparePair(a, b) {
+  const wrap = el("div");
+  const pair = el("div", { class: "compare-pair" });
+  pair.append(renderCompareSide(a, "your pick"));
+  const de = deltaE2000(a.lab, b.lab);
+  const deBox = el("div", { class: "compare-de" + (de < 2 ? " close" : "") });
+  deBox.append(el("div", { class: "de-label" }, "ΔE 2000"));
+  deBox.append(el("div", { class: "de-num" }, de.toFixed(1)));
+  pair.append(deBox);
+  pair.append(renderCompareSide(b, "alternative"));
+  wrap.append(pair);
+
+  const actions = el("div", { class: "compare-actions" });
+  const useBtn = el("button", { class: "primary" }, "use the alternative as my pick");
+  useBtn.addEventListener("click", () => setSelected(b));
+  actions.append(useBtn);
+  const swap = el("button", {}, "swap sides");
+  swap.addEventListener("click", swapCompare);
+  actions.append(swap);
+  const back = el("button", {}, "close compare");
+  back.addEventListener("click", () => setCompareWith(null));
+  actions.append(back);
+  wrap.append(actions);
+  return wrap;
+}
+
+function renderCompareSide(p, label) {
+  const side = el("div", { class: "compare-side" });
+  side.append(el("div", { class: "compare-label" }, label));
+  side.append(el("div", { class: "compare-swatch", style: `background:${p.rgb}` }));
+  const info = el("div", { class: "compare-info" });
+  info.append(el("div", { class: "paint-name" }, p.name));
+  const sub = p.code ? `${p.brand} · ${p.range} · ${p.code} · ${p.rgb}` : `${p.brand} · ${p.range} · ${p.rgb}`;
+  info.append(el("div", { class: "paint-meta" }, sub));
+  side.append(info);
+  return side;
+}
+
+function renderLadder() {
+  const box = document.getElementById("ladder");
+  box.innerHTML = "";
+  if (!state.selectedPaintId) {
+    box.append(el("div", { class: "empty" },
+      "Pick a paint above. The ladder snaps each rung to a different paint from the same range — click any rung to switch the pick and see cross-range alternatives above."));
+    return;
+  }
+  const base = byId.get(state.selectedPaintId);
+  if (!base) return;
+  const k = state.contrast;
+  const [L, a, b] = base.lab;
+
+  // Try restricting to the base's range first; fall back to active brands if the
+  // same-range pool is too small to fill all 5 rungs.
+  const sameRange = ALL_PAINTS.filter(p => p.range === base.range);
+  const sameRangeMode = sameRange.length >= 5;
+
+  const used = new Set([base.id]);
+  // Enforce monotonic L with a small minimum gap so consecutive rungs are
+  // visually distinct (avoids two near-whites/blacks collapsing onto each other).
+  // 2 LAB units is a comfortable just-noticeable step — anything tighter and
+  // perceptual distinctness comes mostly from hue (which RUNG_MAX_DE polices).
+  const L_GAP = 2;
+  // In same-range mode we deliberately DON'T fall back to other ranges — if the
+  // range tops out, the rung is shown as empty/maxed rather than silently
+  // pulling in an off-range duplicate.
+  function pickRung(targetLab, lConstraint = {}) {
+    const opts = { excludeIds: used, ...lConstraint };
+    if (sameRangeMode) opts.restrictRange = base.range;
+    const hit = nearestForLab(targetLab, opts);
+    if (hit) used.add(hit.paint.id);
+    return hit;
+  }
+  const midtone = { paint: base, de: 0, isBase: true };
+  const midL = base.lab[0];
+  const shadowTilt = SHADOW_HUE_TILT[state.shadowStyle] ?? 0;
+
+  // Build each rung with the target LAB so we can recompute fallbacks (cross-
+  // range nearest + mix recipe) for any rung whose same-range pickRung returns null.
+  // ΔE caps. The rung pick itself is also capped — if the closest same-range
+  // paint that satisfies the L gap is too far in hue (e.g. yellow→toxic-green),
+  // treat the rung as empty and offer fallbacks instead of showing a misleading
+  // "lighter yellow" that's actually green.
+  const RUNG_MAX_DE = 12;
+  const ALT_MAX_DE  = 15;
+  const MIX_MAX_DE  = 8;
+  function buildRung(targetLab, lConstraint) {
+    const rawHit = pickRung(targetLab, lConstraint);
+    const hit = rawHit && rawHit.de <= RUNG_MAX_DE ? rawHit : null;
+    if (rawHit && !hit) used.delete(rawHit.paint.id);
+    if (hit) return { hit, targetLab, lConstraint };
+
+    // Floor/ceiling fallback — when the target hit L=0 (deep shadow at high
+    // contrast) or L=100 (extreme highlight), ΔE inflates due to chroma
+    // mismatch. The painter's practical answer is "the darkest/lightest
+    // paint I have" — find it and use it as the rung, ΔE be damned.
+    const atFloor = targetLab[0] <= 5;
+    const atCeiling = targetLab[0] >= 95;
+    if (atFloor || atCeiling) {
+      const extremeOpts = { ...lConstraint, excludeIds: used };
+      if (sameRangeMode) extremeOpts.restrictRange = base.range;
+      const extreme = findExtremeForLab(targetLab, extremeOpts, atFloor ? "darkest" : "lightest");
+      if (extreme) {
+        used.add(extreme.paint.id);
+        return { hit: extreme, targetLab, lConstraint };
+      }
+    }
+
+    // Fallbacks for an empty rung:
+    //  (a) closest paint in active brands (any range, still constrained)
+    //  (b) mix recipe — base-type ingredients only by default, but companion
+    //      types are allowed in the right direction. E.g. for a metallic
+    //      shadow rung we permit a small amount of ink/wash to be mixed in
+    //      (the real painter's technique). The mix algorithm clamps the
+    //      companion to ≤ 30 % so the base type stays majority.
+    const altOpts = { ...lConstraint, excludeIds: used };
+    const crossRangeRaw = nearestForLab(targetLab, altOpts);
+    const crossRange = crossRangeRaw && crossRangeRaw.de <= ALT_MAX_DE ? crossRangeRaw : null;
+
+    // Direction = shadow if the rung target is darker than the base, highlight
+    // if brighter. ("midtone" rungs never reach this fallback path.)
+    const direction = targetLab[0] < base.lab[0] ? "shadow" : "highlight";
+    const companions = companionTypesFor(base.type, direction);
+    const mixRaw = sameRangeMode
+      ? (findMixRecipe(targetLab, base.range, {
+          baseType: base.type,
+          companionTypes: companions,
+        })[0] || null)
+      : null;
+    const mix = mixRaw && mixRaw.deltaE <= MIX_MAX_DE ? mixRaw : null;
+    return { hit: null, targetLab, lConstraint, crossRange, mix };
+  }
+
+  // Shadow side hue-tilts (warm = toward red-brown, cool = toward green-blue, neutral = pure value).
+  // Each rung is computed independently against its target LAB. The L constraint
+  // chains off the previous rung when that rung resolved to a real paint; when
+  // the previous rung is empty we fall back to a constraint anchored on the
+  // midtone so the next rung can still try.
+  const shadow = buildRung(shiftLab(base.lab, -k, shadowTilt), { maxL: midL - L_GAP });
+  const shadowL = shadow.hit?.paint.lab[0];
+  const deepShadow = buildRung(
+    shiftLab(base.lab, -2 * k, shadowTilt),
+    { maxL: (shadowL != null ? shadowL : midL) - L_GAP });
+
+  // Highlights stay neutral.
+  const highlight = buildRung([Math.min(100, L + k), a, b], { minL: midL + L_GAP });
+  const highlightL = highlight.hit?.paint.lab[0];
+  const extremeHighlight = buildRung(
+    [Math.min(100, L + 2 * k), a, b],
+    { minL: (highlightL != null ? highlightL : midL) + L_GAP });
+
+  const headRow = el("div", { class: "paint-meta", style: "margin-bottom:8px" },
+    sameRangeMode
+      ? `5-rung ladder from ${base.range} · click any rung to switch the pick and see cross-range alternatives above`
+      : `${base.range} doesn't have enough paints for a same-range ladder — pulling from your active brands · click any rung to dig deeper`);
+  box.append(headRow);
+
+  const grid = el("div", { class: "ladder" });
+  grid.append(ladderRung(`deep shadow ΔL −${2 * k}`, deepShadow, { emptyHint: "no darker paint in this range" }));
+  grid.append(ladderRung(`shadow ΔL −${k}`,         shadow,      { emptyHint: "no darker paint in this range" }));
+  grid.append(ladderRung("midtone (your pick)",     midtone,     { isBase: true }));
+  grid.append(ladderRung(`highlight ΔL +${k}`,      highlight,   { emptyHint: "no brighter paint in this range" }));
+  grid.append(ladderRung(`extreme highlight ΔL +${2 * k}`, extremeHighlight, { emptyHint: "no brighter paint in this range" }));
+  box.append(grid);
+}
+function ladderRung(label, slot, opts = {}) {
+  // Accept either a plain {paint, de, isBase} (used for midtone) OR the new
+  // wrapped {hit, targetLab, crossRange, mix} structure from buildRung.
+  const isPlain = slot && slot.paint !== undefined;
+  const hit = isPlain ? slot : slot?.hit;
+  const rung = el("div", { class: "ladder-rung" + (opts.isBase ? " is-base" : "") });
+
+  // When same-range has no single paint, prefer a MIX as the rung (so the
+  // painter sees what they'd be aiming for + which colours to mix). If no mix
+  // is available but a cross-range single paint is, that becomes the rung.
+  const mix = !hit && slot?.mix ? slot.mix : null;
+  const crossRange = !hit && !mix && slot?.crossRange ? slot.crossRange : null;
+
+  if (mix) return renderMixRung(rung, label, mix);
+  if (crossRange) return renderCrossRangeRung(rung, label, crossRange);
+
+  if (hit) {
+    rung.append(el("div", { class: "ladder-swatch", style: `background:${hit.paint.rgb}` }));
+    rung.append(el("div", { class: "ladder-label" }, label));
+    const nameLine = el("div", { class: "ladder-name", title: hit.paint.name });
+    nameLine.append(document.createTextNode(hit.paint.name));
+    if (hit.paint.type && hit.paint.type !== "base") {
+      nameLine.append(el("span", { class: "paint-type-tag " + hit.paint.type }, hit.paint.type));
+    }
+    rung.append(nameLine);
+    const sub = hit.paint.code
+      ? `${hit.paint.range} · ${hit.paint.code} · ΔE ${hit.de.toFixed(1)}`
+      : `${hit.paint.range} · ΔE ${hit.de.toFixed(1)}`;
+    rung.append(el("div", { class: "ladder-meta", title: sub }, sub));
+    if (!opts.isBase) {
+      rung.style.cursor = "pointer";
+      rung.title = `click to make ${hit.paint.name} the new pick`;
+      rung.addEventListener("click", () => {
+        setSelected(hit.paint);
+        document.getElementById("pickedPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+    return rung;
+  }
+
+  // Truly empty rung — no single paint, no mix, no cross-range alt either.
+  rung.classList.add("rung-empty");
+  rung.append(el("div", { class: "ladder-swatch", style: "background:repeating-linear-gradient(45deg,#eee,#eee 6px,#ddd 6px,#ddd 12px)" }));
+  rung.append(el("div", { class: "ladder-label" }, label));
+  rung.append(el("div", { class: "ladder-empty" }, opts.emptyHint || "no paint at this level"));
+  return rung;
+}
+
+// Render a rung whose colour comes from a 2-paint mix. The swatch IS the mix
+// preview; the two ingredients are shown directly under the label with their
+// own tiny swatches so the painter sees exactly which paints to combine.
+function renderMixRung(rung, label, mix) {
+  rung.classList.add("rung-mix");
+  rung.append(el("div", { class: "ladder-swatch", style: `background:${mix.mixHex}` }));
+  rung.append(el("div", { class: "ladder-mix-badge" }, "MIX"));
+  rung.append(el("div", { class: "ladder-label" }, label));
+
+  const pctA = Math.round(mix.ratioA * 100);
+  const pctB = 100 - pctA;
+  const ingredients = el("div", { class: "ladder-mix-ingredients" });
+  ingredients.append(mixIngredientLine(mix.A, pctA));
+  ingredients.append(mixIngredientLine(mix.B, pctB));
+  rung.append(ingredients);
+
+  rung.append(el("div", { class: "ladder-meta" },
+    `≈ ΔE ${mix.deltaE.toFixed(1)}${mix.crossType ? " · cross-type glaze" : ""}`));
+  return rung;
+}
+
+function mixIngredientLine(paint, pct) {
+  const row = el("div", { class: "ladder-mix-ingredient",
+    title: `${paint.name} · ${paint.range}${paint.code ? " · " + paint.code : ""}` });
+  row.append(el("span", { class: "swatch swatch-tiny", style: `background:${paint.rgb}` }));
+  row.append(el("span", { class: "ladder-mix-ingredient-pct" }, pct + "%"));
+  row.append(el("span", { class: "ladder-mix-ingredient-name" }, paint.name));
+  if (paint.type && paint.type !== "base") {
+    row.append(el("span", { class: "paint-type-tag " + paint.type }, paint.type));
+  }
+  row.style.cursor = "pointer";
+  row.addEventListener("click", () => {
+    setSelected(paint);
+    document.getElementById("pickedPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  return row;
+}
+
+function renderCrossRangeRung(rung, label, crossRange) {
+  rung.classList.add("rung-crossrange");
+  rung.append(el("div", { class: "ladder-swatch", style: `background:${crossRange.paint.rgb}` }));
+  rung.append(el("div", { class: "ladder-mix-badge ladder-mix-badge-cross" }, "OTHER RANGE"));
+  rung.append(el("div", { class: "ladder-label" }, label));
+  const nameLine = el("div", { class: "ladder-name", title: crossRange.paint.name });
+  nameLine.append(document.createTextNode(crossRange.paint.name));
+  if (crossRange.paint.type && crossRange.paint.type !== "base") {
+    nameLine.append(el("span", { class: "paint-type-tag " + crossRange.paint.type }, crossRange.paint.type));
+  }
+  rung.append(nameLine);
+  const sub = crossRange.paint.code
+    ? `${crossRange.paint.range} · ${crossRange.paint.code} · ΔE ${crossRange.de.toFixed(1)}`
+    : `${crossRange.paint.range} · ΔE ${crossRange.de.toFixed(1)}`;
+  rung.append(el("div", { class: "ladder-meta", title: sub }, sub));
+  rung.style.cursor = "pointer";
+  rung.title = `click to switch the pick to ${crossRange.paint.name}`;
+  rung.addEventListener("click", () => {
+    setSelected(crossRange.paint);
+    document.getElementById("pickedPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  return rung;
+}
+
+// init
+renderNav("studio");
+renderBrandFilter();
+wireThresholdSlider();
+renderFamilyChips();
+renderTypeChips();
+renderSuggestions();
+renderPicked();
+renderLadder();
+
+onBrandsOrThresholdChange(() => { renderPicked(); renderLadder(); renderSuggestions(); });
+onSelectionChange(() => { renderPicked(); renderLadder(); renderSuggestions(); });
+
+document.getElementById("searchInput").addEventListener("input", renderSuggestions);
+document.getElementById("clearSearch").addEventListener("click", () => {
+  document.getElementById("searchInput").value = ""; renderSuggestions();
+});
+document.getElementById("contrastSlider").value = state.contrast;
+document.getElementById("contrastValue").textContent = state.contrast;
+document.getElementById("contrastSlider").addEventListener("input", e => {
+  state.contrast = +e.target.value;
+  document.getElementById("contrastValue").textContent = state.contrast;
+  saveState();
+  renderLadder();
+});
+
+function renderShadowStyleControl() {
+  const bar = document.getElementById("shadowStyleControl");
+  bar.innerHTML = "";
+  const options = [
+    { id: "warm",    label: "warm (red-brown shift)",      hint: "yellow → brown, red → darker red — most common in mini painting" },
+    { id: "neutral", label: "neutral (pure value)",        hint: "same hue, just darker — can look olive/muddy for yellows" },
+    { id: "cool",    label: "cool (green-blue shift)",     hint: "shifts toward purple/blue — stylized, good for cold themes" },
+  ];
+  for (const o of options) {
+    const chip = el("label", {
+      class: "chip" + (state.shadowStyle === o.id ? " active" : ""),
+      title: o.hint,
+    }, o.label);
+    chip.addEventListener("click", e => {
+      e.preventDefault();
+      state.shadowStyle = o.id;
+      saveState();
+      renderShadowStyleControl();
+      renderLadder();
+    });
+    bar.append(chip);
+  }
+}
+renderShadowStyleControl();
+</script>
+</body>
+</html>
